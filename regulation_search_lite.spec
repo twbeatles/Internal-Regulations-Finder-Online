@@ -24,6 +24,33 @@ settings_example = os.path.join(project_dir, "config", "settings.example.json")
 if os.path.exists(settings_example):
     datas.append((settings_example, "config"))
 
+# ============================================================================
+# fast-anything Rust ports (.fast/lib) - frozen exe support
+# ============================================================================
+# The app loads verified Rust extensions from `.fast/lib` via a
+# `_fast_anything_load()` block in each ported module (dev: path relative to
+# __file__; frozen: scripts/pyi_fast_rust_hook.py appends
+# sys._MEIPASS/.fast/lib to sys.path). Bundle them here so the frozen exe
+# resolves them the same way. Appended to a.binaries AFTER the exclusion
+# filters below, so the filters can never drop them.
+# FAST_ANYTHING_DISABLE=1 fallback is untouched (lives in app loader blocks).
+fast_lib_dir = os.path.join(project_dir, ".fast", "lib")
+fast_binaries = []
+if os.path.isdir(fast_lib_dir):
+    for _fn in sorted(os.listdir(fast_lib_dir)):
+        if _fn.endswith((".pyd", ".dll", ".so", ".dylib")):
+            fast_binaries.append(
+                (".fast/lib/" + _fn, os.path.join(fast_lib_dir, _fn), "BINARY"))
+    print(f"[INFO] fast-anything Rust ports: {len(fast_binaries)}개")
+else:
+    print(f"[WARNING] .fast/lib 없음: Rust 포트 없이 빌드됩니다 ({fast_lib_dir})")
+
+# PyInstaller runtime hook (frozen sys._MEIPASS/.fast/lib -> sys.path)
+fast_hook_path = os.path.join(project_dir, "scripts", "pyi_fast_rust_hook.py")
+fast_rust_hook = [fast_hook_path] if os.path.isfile(fast_hook_path) else []
+if not fast_rust_hook:
+    print(f"[WARNING] Rust 포트 런타임 훅 없음: {fast_hook_path}")
+
 hiddenimports = [
     "flask",
     "flask.json",
@@ -151,7 +178,7 @@ a = Analysis(
     hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},
-    runtime_hooks=[],
+    runtime_hooks=fast_rust_hook,
     excludes=excludes,
     win_no_prefer_redirects=False,
     win_private_assemblies=False,
@@ -235,6 +262,11 @@ excluded_binaries = [
     "_d.pyd",
 ]
 a.binaries = [b for b in a.binaries if not any(token in b[0].lower() for token in excluded_binaries)]
+
+# fast-anything Rust ports: exclusion 필터 적용 이후에 추가 (필터에 걸리지 않음)
+if fast_binaries:
+    a.binaries += fast_binaries
+    print(f"[INFO] Rust 포트 바이너리 추가: {len(fast_binaries)}개")
 
 excluded_datas = [
     "tcl",

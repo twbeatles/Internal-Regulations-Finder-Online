@@ -268,3 +268,23 @@ def _unique(values: Iterable[str]) -> list[str]:
         seen.add(candidate)
         result.append(candidate)
     return result
+
+# >>> fast-anything: app.services.search.normalization.expand_search_text_variants >>>
+# Uses the verified Rust port. FAST_ANYTHING_DISABLE=1 runs the Python above instead.
+# Undo with:  fast-anything disable app.services.search.normalization.expand_search_text_variants
+def _fast_anything_load():
+    import os
+    import sys
+    if os.environ.get("FAST_ANYTHING_DISABLE"):
+        return None
+    lib = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../.fast/lib"))
+    if lib not in sys.path:
+        sys.path.append(lib)
+    try:
+        from fa_app_services_search_normalization_expand_search_text_variants import expand_search_text_variants  # noqa: I001
+    except ImportError:
+        return None
+    return expand_search_text_variants
+expand_search_text_variants = _fast_anything_load() or expand_search_text_variants
+del _fast_anything_load
+# <<< fast-anything: app.services.search.normalization.expand_search_text_variants <<<

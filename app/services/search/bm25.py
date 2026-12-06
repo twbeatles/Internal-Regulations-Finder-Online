@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """BM25 경량 검색."""
 import gc
+import heapq
 import math
 import re
 import threading
@@ -8,6 +9,34 @@ from collections import Counter
 from typing import Dict, List, Tuple
 
 from app.services.search.normalization import prepare_bm25_query_terms
+
+
+def score_bm25_postings(
+    terms: List[str],
+    postings: Dict[str, List[Tuple[int, int]]],
+    idf: Dict[str, float],
+    doc_len_norm: List[float],
+    k1: float,
+    top_k: int = 5,
+) -> List[Tuple[int, float]]:
+    """BM25 postings 스코어링 순수 커널 (락/토크나이저 없음, Rust 포팅 대상)."""
+    k1p1 = k1 + 1.0
+    scores: Dict[int, float] = {}
+    for term in terms:
+        term_idf = idf.get(term, 0.0)
+        if term_idf <= 0:
+            continue
+        for doc_idx, tf in postings.get(term, ()):
+            if doc_idx >= len(doc_len_norm):
+                continue
+            denom = tf + doc_len_norm[doc_idx]
+            if denom <= 0:
+                continue
+            inc = term_idf * (tf * k1p1) / denom
+            scores[doc_idx] = scores.get(doc_idx, 0.0) + inc
+    if not scores:
+        return []
+    return heapq.nlargest(top_k, scores.items(), key=lambda x: x[1])
 
 
 class BM25Light:
@@ -103,35 +132,9 @@ class BM25Light:
             if not terms:
                 return []
 
-            # Hot-path locals
-            k1 = self.k1
-            k1p1 = k1 + 1.0
-            doc_len_norm = self.doc_len_norm
-            idf_map = self.idf
-            postings = self.postings
-
-            scores: Dict[int, float] = {}
-
-            for term in terms:
-                idf = idf_map.get(term, 0.0)
-                if idf <= 0:
-                    continue
-                for doc_idx, tf in postings.get(term, ()):
-                    # Skip empty docs or missing norms defensively.
-                    if doc_idx >= len(doc_len_norm):
-                        continue
-                    denom = tf + doc_len_norm[doc_idx]
-                    if denom <= 0:
-                        continue
-                    inc = idf * (tf * k1p1) / denom
-                    scores[doc_idx] = scores.get(doc_idx, 0.0) + inc
-
-            if not scores:
-                return []
-
-            # Avoid full sort when candidate set is large.
-            import heapq
-            return heapq.nlargest(top_k, scores.items(), key=lambda x: x[1])
+            return score_bm25_postings(
+                terms, self.postings, self.idf, self.doc_len_norm, self.k1, top_k
+            )
     
     def _score_optimized(self, query_idf: Dict[str, float], doc_tf: Counter, doc_len: int) -> float:
         """
@@ -162,3 +165,23 @@ class BM25Light:
             self.postings.clear()
             self.idf.clear()
             gc.collect()
+
+# >>> fast-anything: app.services.search.bm25.score_bm25_postings >>>
+# Uses the verified Rust port. FAST_ANYTHING_DISABLE=1 runs the Python above instead.
+# Undo with:  fast-anything disable app.services.search.bm25.score_bm25_postings
+def _fast_anything_load():
+    import os
+    import sys
+    if os.environ.get("FAST_ANYTHING_DISABLE"):
+        return None
+    lib = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../.fast/lib"))
+    if lib not in sys.path:
+        sys.path.append(lib)
+    try:
+        from fa_app_services_search_bm25_score_bm25_postings import score_bm25_postings  # noqa: I001
+    except ImportError:
+        return None
+    return score_bm25_postings
+score_bm25_postings = _fast_anything_load() or score_bm25_postings
+del _fast_anything_load
+# <<< fast-anything: app.services.search.bm25.score_bm25_postings <<<
