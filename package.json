@@ -10,6 +10,6 @@
     "parse:internal-regulations": "node scripts/parse_regulation_folder.mjs"
   },
   "dependencies": {
-    "kordoc": "^2.3.0"
+    "kordoc": "^4.25.33"
   }
 }
